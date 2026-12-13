@@ -2,7 +2,7 @@
     <shortcut
         android:shortcutId="quick_restart_sysui"
         android:enabled="true"
-        android:icon="@drawable/ic_restart_tile"
+        android:icon="@mipmap/ic_launcher"
         android:shortcutShortLabel="@string/shortcut_short_label"
         android:shortcutLongLabel="@string/shortcut_long_label">
         <intent

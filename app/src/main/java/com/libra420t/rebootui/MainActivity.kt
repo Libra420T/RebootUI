@@ -68,12 +68,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+private const val PINNED_SHORTCUT_ID = "pinned_rebootui_trigger"
+
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         ShizukuManager.init(this)
+        refreshPinnedShortcutIcon(this)
 
         setContent {
             RebootUiTheme {
@@ -238,19 +241,32 @@ fun RebootUiScreen() {
 
                     OutlinedButton(
                         onClick = { showKeepAliveConfirm = true },
-                        enabled = uiState.status == ShizukuStatus.READY && !isApplyingFix && !isRestarting,
+                        enabled = uiState.status == ShizukuStatus.READY &&
+                            !uiState.keepAliveApplied &&
+                            !isApplyingFix &&
+                            !isRestarting,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Build, contentDescription = null)
+                        Icon(
+                            imageVector = if (uiState.keepAliveApplied) Icons.Default.CheckCircle else Icons.Default.Build,
+                            contentDescription = null
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (isApplyingFix) "Applying Keep-Alive Fix..."
-                            else "Apply Shizuku Keep-Alive Fix"
+                            when {
+                                isApplyingFix -> "Applying Keep-Alive Fix..."
+                                uiState.keepAliveApplied -> "Keep-Alive Fix Applied"
+                                else -> "Apply Shizuku Keep-Alive Fix"
+                            }
                         )
                     }
 
                     Text(
-                        text = "Optional workaround for devices where locking the screen stops Shizuku (such as One UI / Android 16+).",
+                        text = if (uiState.keepAliveApplied) {
+                            "Keep-Alive Fix is active. It will re-enable automatically if Shizuku ever drops after a restart."
+                        } else {
+                            "Optional workaround for devices where locking the screen stops Shizuku (such as One UI / Android 16+)."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -544,6 +560,28 @@ private fun launchShizukuApp(context: Context) {
     }
 }
 
+private fun buildPinnedShortcut(context: Context): ShortcutInfo {
+    val intent = Intent(context, QuickRestartActivity::class.java).apply {
+        action = "com.libra420t.rebootui.ACTION_QUICK_RESTART"
+    }
+    return ShortcutInfo.Builder(context, PINNED_SHORTCUT_ID)
+        .setShortLabel("Restart UI")
+        .setLongLabel("Restart SystemUI Now")
+        .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+        .setIntent(intent)
+        .build()
+}
+
+private fun refreshPinnedShortcutIcon(context: Context) {
+    val shortcutManager = context.getSystemService(ShortcutManager::class.java) ?: return
+    val alreadyPinned = shortcutManager.pinnedShortcuts.any { it.id == PINNED_SHORTCUT_ID }
+    if (alreadyPinned) {
+        runCatching {
+            shortcutManager.updateShortcuts(listOf(buildPinnedShortcut(context)))
+        }
+    }
+}
+
 private fun pinQuickRestartShortcut(context: Context) {
     val shortcutManager = context.getSystemService(ShortcutManager::class.java)
     if (shortcutManager == null || !shortcutManager.isRequestPinShortcutSupported) {
@@ -551,16 +589,12 @@ private fun pinQuickRestartShortcut(context: Context) {
         return
     }
 
-    val intent = Intent(context, QuickRestartActivity::class.java).apply {
-        action = "com.libra420t.rebootui.ACTION_QUICK_RESTART"
+    val shortcut = buildPinnedShortcut(context)
+    val alreadyPinned = shortcutManager.pinnedShortcuts.any { it.id == PINNED_SHORTCUT_ID }
+    if (alreadyPinned) {
+        shortcutManager.updateShortcuts(listOf(shortcut))
+        Toast.makeText(context, "Home screen shortcut icon updated", Toast.LENGTH_SHORT).show()
+    } else {
+        shortcutManager.requestPinShortcut(shortcut, null)
     }
-
-    val shortcut = ShortcutInfo.Builder(context, "pinned_rebootui_trigger")
-        .setShortLabel("Restart UI")
-        .setLongLabel("Restart SystemUI Now")
-        .setIcon(Icon.createWithResource(context, R.drawable.ic_restart_tile))
-        .setIntent(intent)
-        .build()
-
-    shortcutManager.requestPinShortcut(shortcut, null)
 }

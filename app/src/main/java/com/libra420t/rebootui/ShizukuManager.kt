@@ -32,7 +32,8 @@ enum class PrivilegeMode {
 data class ShizukuUiState(
     val status: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
     val privilegeMode: PrivilegeMode = PrivilegeMode.UNKNOWN,
-    val droppedAfterRestart: Boolean = false
+    val droppedAfterRestart: Boolean = false,
+    val keepAliveApplied: Boolean = false
 )
 
 data class KeepAliveStepResult(
@@ -55,6 +56,7 @@ object ShizukuManager {
     private const val PREFS_NAME = "rebootui_shizuku_state"
     private const val KEY_LAST_RESTART_MS = "last_restart_ms"
     private const val KEY_DROPPED_AFTER_RESTART = "dropped_after_restart"
+    private const val KEY_KEEP_ALIVE_APPLIED = "keep_alive_applied"
     private const val DROP_WINDOW_MS = 5 * 60 * 1000L
     private const val SURVIVED_WINDOW_MS = 4_000L
 
@@ -110,10 +112,12 @@ object ShizukuManager {
         }
 
         val dropped = evaluateDropDetection(appCtx, status)
+        val keepAliveApplied = prefs(appCtx).getBoolean(KEY_KEEP_ALIVE_APPLIED, false)
         val newState = ShizukuUiState(
             status = status,
             privilegeMode = privilegeMode,
-            droppedAfterRestart = dropped
+            droppedAfterRestart = dropped,
+            keepAliveApplied = keepAliveApplied
         )
         _state.value = newState
         return newState
@@ -154,7 +158,6 @@ object ShizukuManager {
             }
         }
         if (result.isFailure) {
-            // Only clear if we failed before SystemUI actually restarted
             val current = refreshState(appCtx)
             if (current.status == ShizukuStatus.READY) {
                 clearRestartAttempt(appCtx)
@@ -170,6 +173,7 @@ object ShizukuManager {
             val report = parseKeepAliveReport(raw)
             if (report.allSucceeded) {
                 prefs(appCtx).edit()
+                    .putBoolean(KEY_KEEP_ALIVE_APPLIED, true)
                     .putBoolean(KEY_DROPPED_AFTER_RESTART, false)
                     .putLong(KEY_LAST_RESTART_MS, 0L)
                     .apply()
@@ -259,6 +263,7 @@ object ShizukuManager {
                     dropped = true
                     prefs.edit()
                         .putBoolean(KEY_DROPPED_AFTER_RESTART, true)
+                        .putBoolean(KEY_KEEP_ALIVE_APPLIED, false)
                         .putLong(KEY_LAST_RESTART_MS, 0L)
                         .apply()
                 }
