@@ -1,3 +1,4 @@
 -keep class com.libra420t.rebootui.service.SystemUiUserService { *; }
 -keep class com.libra420t.rebootui.ISystemUiService** { *; }
 -keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
