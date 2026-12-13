@@ -26,14 +26,54 @@ class SystemUiUserService : ISystemUiService.Stub() {
 
         var lastExitCode = -1
         for (command in commands) {
-            try {
-                val process = Runtime.getRuntime().exec(command)
-                lastExitCode = process.waitFor()
-                if (lastExitCode == 0) return 0
-            } catch (_: Exception) {
-                lastExitCode = -1
-            }
+            val (exitCode, _) = runCommand(command)
+            lastExitCode = exitCode
+            if (exitCode == 0) return 0
         }
         return lastExitCode
+    }
+
+    override fun applyKeepAliveFix(): String {
+        val adbResult = runCommand(arrayOf("settings", "put", "global", "adb_enabled", "1"))
+
+        var usbResult = runCommand(arrayOf("svc", "usb", "setScreenUnlockedFunctions", "none"))
+        if (usbResult.first != 0) {
+            usbResult = runCommand(arrayOf("svc", "usb", "setScreenUnlockedFunctions"))
+        }
+
+        val dozeResult = runCommand(
+            arrayOf("dumpsys", "deviceidle", "whitelist", "+moe.shizuku.privileged.api")
+        )
+
+        return listOf(
+            formatEntry("adb_enabled", adbResult),
+            formatEntry("usb_mode", usbResult),
+            formatEntry("doze_whitelist", dozeResult)
+        ).joinToString("\n")
+    }
+
+    private fun runCommand(command: Array<String>): Pair<Int, String> {
+        return try {
+            val process = ProcessBuilder(*command)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val exitCode = process.waitFor()
+            val firstLine = output.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
+                .take(120)
+            exitCode to firstLine
+        } catch (e: Exception) {
+            -1 to (e.message ?: "Execution failed").take(120)
+        }
+    }
+
+    private fun formatEntry(key: String, result: Pair<Int, String>): String {
+        val sanitizedDetail = result.second
+            .replace("\n", " ")
+            .replace("|", "/")
+        return "$key|${result.first}|$sanitizedDetail"
     }
 }

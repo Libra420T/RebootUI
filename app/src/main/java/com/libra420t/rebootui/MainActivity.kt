@@ -22,9 +22,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -33,7 +38,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -105,7 +112,10 @@ fun RebootUiScreen() {
 
     var requireConfirm by remember { mutableStateOf(AppPrefs.requireConfirmation(context)) }
     var showConfirmDialog by remember { mutableStateOf(false) }
+    var showKeepAliveConfirm by remember { mutableStateOf(false) }
+    var keepAliveReport by remember { mutableStateOf<KeepAliveReport?>(null) }
     var isRestarting by remember { mutableStateOf(false) }
+    var isApplyingFix by remember { mutableStateOf(false) }
 
     fun triggerRestart() {
         scope.launch {
@@ -115,6 +125,19 @@ fun RebootUiScreen() {
             result.onFailure { err ->
                 snackbarHostState.showSnackbar(err.message ?: "SystemUI restart failed")
             }
+        }
+    }
+
+    fun runKeepAliveFix() {
+        scope.launch {
+            isApplyingFix = true
+            val result = ShizukuManager.applyKeepAliveFix(context)
+            isApplyingFix = false
+            result
+                .onSuccess { report -> keepAliveReport = report }
+                .onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Keep-Alive Fix failed")
+                }
         }
     }
 
@@ -135,6 +158,7 @@ fun RebootUiScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -144,11 +168,21 @@ fun RebootUiScreen() {
                 onOpenShizuku = { launchShizukuApp(context) }
             )
 
+            if (uiState.droppedAfterRestart) {
+                DropDetectedCard(
+                    isShizukuReady = uiState.status == ShizukuStatus.READY,
+                    isApplyingFix = isApplyingFix,
+                    onOpenShizuku = { launchShizukuApp(context) },
+                    onApplyFix = { showKeepAliveConfirm = true },
+                    onDismiss = { ShizukuManager.dismissDropNotice(context) }
+                )
+            }
+
             Button(
                 onClick = {
                     if (requireConfirm) showConfirmDialog = true else triggerRestart()
                 },
-                enabled = uiState.status == ShizukuStatus.READY && !isRestarting,
+                enabled = uiState.status == ShizukuStatus.READY && !isRestarting && !isApplyingFix,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(58.dp)
@@ -191,6 +225,8 @@ fun RebootUiScreen() {
                         )
                     }
 
+                    HorizontalDivider()
+
                     OutlinedButton(
                         onClick = { pinQuickRestartShortcut(context) },
                         modifier = Modifier.fillMaxWidth()
@@ -199,6 +235,25 @@ fun RebootUiScreen() {
                         Spacer(Modifier.width(8.dp))
                         Text("Pin One-Tap Home Screen Shortcut")
                     }
+
+                    OutlinedButton(
+                        onClick = { showKeepAliveConfirm = true },
+                        enabled = uiState.status == ShizukuStatus.READY && !isApplyingFix && !isRestarting,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Build, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isApplyingFix) "Applying Keep-Alive Fix..."
+                            else "Apply Shizuku Keep-Alive Fix"
+                        )
+                    }
+
+                    Text(
+                        text = "Optional workaround for devices where locking the screen stops Shizuku (such as One UI / Android 16+).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -208,7 +263,7 @@ fun RebootUiScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
 
             Text(
                 text = "v${BuildConfig.VERSION_NAME} • Apache 2.0 • Zero tracking",
@@ -242,6 +297,171 @@ fun RebootUiScreen() {
                 }
             }
         )
+    }
+
+    if (showKeepAliveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showKeepAliveConfirm = false },
+            title = { Text("Apply Shizuku Keep-Alive Fix?") },
+            text = {
+                Text(
+                    "RebootUI will attempt three system tweaks via Shizuku:\n\n" +
+                        "• Enable USB debugging (adb_enabled = 1)\n" +
+                        "• Set default unlocked USB mode to Charging / No data transfer (prevents USB resets on lock)\n" +
+                        "• Exempt Shizuku from Doze battery restrictions\n\n" +
+                        "When plugging into a PC later, select File Transfer from the USB notification if needed."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showKeepAliveConfirm = false
+                        runKeepAliveFix()
+                    }
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showKeepAliveConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    keepAliveReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = { keepAliveReport = null },
+            title = {
+                Text(
+                    if (report.allSucceeded) "Keep-Alive Fix Applied"
+                    else "Keep-Alive Fix Results"
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    report.steps.forEach { step ->
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (step.success) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (step.success) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                            Column {
+                                Text(
+                                    text = step.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = step.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (!report.allSucceeded) {
+                        Text(
+                            text = "Some firmware restricts shell changes. If Shizuku still stops after restarts, toggle USB Debugging / Default USB Configuration manually or enable Shizuku's Watchdog.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { keepAliveReport = null }) {
+                    Text("Done")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DropDetectedCard(
+    isShizukuReady: Boolean,
+    isApplyingFix: Boolean,
+    onOpenShizuku: () -> Unit,
+    onApplyFix: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Shizuku stopped after restart",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = if (isShizukuReady) {
+                    "Shizuku disconnected right after your last SystemUI restart. Tap below to apply the Keep-Alive Fix so it is less likely to drop on screen lock."
+                } else {
+                    "Your system likely stopped ADB/Shizuku when SystemUI locked the screen. Start Shizuku again, then return here to run the one-tap Keep-Alive Fix."
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            if (isShizukuReady) {
+                Button(
+                    onClick = onApplyFix,
+                    enabled = !isApplyingFix
+                ) {
+                    Text(if (isApplyingFix) "Applying..." else "Apply Keep-Alive Fix")
+                }
+            } else {
+                OutlinedButton(onClick = onOpenShizuku) {
+                    Text("Open Shizuku")
+                }
+            }
+        }
     }
 }
 
