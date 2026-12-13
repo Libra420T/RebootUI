@@ -1,0 +1,13 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_restart_sysui"
+        android:enabled="true"
+        android:icon="@drawable/ic_restart_tile"
+        android:shortcutShortLabel="@string/shortcut_short_label"
+        android:shortcutLongLabel="@string/shortcut_long_label">
+        <intent
+            android:action="com.libra420t.rebootui.ACTION_QUICK_RESTART"
+            android:targetPackage="com.libra420t.rebootui"
+            android:targetClass="com.libra420t.rebootui.QuickRestartActivity" />
+    </shortcut>
+</shortcuts>
